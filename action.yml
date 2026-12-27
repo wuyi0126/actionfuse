@@ -1,0 +1,56 @@
+name: "ActionFuse Runaway Bill Scanner"
+description: "Audit GitHub Actions workflows for AI-agent infinite loops, missing concurrency/timeouts, and $35k runaway runner bill risks."
+author: "ActionFuse"
+branding:
+  icon: "zap"
+  color: "orange"
+
+inputs:
+  path:
+    description: "Directory or workflow file path to scan (defaults to .github/workflows)"
+    required: false
+    default: ".github/workflows"
+  fail-on-critical:
+    description: "Fail the CI check (exit code 2) if any CRITICAL runaway-cost finding is detected"
+    required: false
+    default: "false"
+  comment-pr:
+    description: "Post an audit summary & auto-patch suggestion comment on pull requests"
+    required: false
+    default: "true"
+  github-token:
+    description: "GitHub token for posting PR audit comments (defaults to github.token)"
+    required: false
+    default: ${{ github.token }}
+  dashboard-url:
+    description: "Optional ActionFuse Mission Control URL included in PR CTA"
+    required: false
+    default: "https://actionfuse.dev"
+
+outputs:
+  risk-score:
+    description: "Highest runaway risk score across scanned workflows (0-100)"
+    value: ${{ steps.scan.outputs.risk_score }}
+  worst-case-24h-usd:
+    description: "Combined worst-case 24h runaway USD exposure across scanned workflows"
+    value: ${{ steps.scan.outputs.worst_case_24h_usd }}
+  critical-count:
+    description: "Total number of CRITICAL runaway-bill findings"
+    value: ${{ steps.scan.outputs.critical_count }}
+  findings-count:
+    description: "Total number of findings detected"
+    value: ${{ steps.scan.outputs.findings_count }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Run ActionFuse Zero-Dependency Audit
+      id: scan
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_FAIL_ON_CRITICAL: ${{ inputs.fail-on-critical }}
+        INPUT_COMMENT_PR: ${{ inputs.comment-pr }}
+        INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}
+        INPUT_DASHBOARD_URL: ${{ inputs.dashboard-url }}
+      run: python3 "${{ github.action_path }}/action_entrypoint.py"

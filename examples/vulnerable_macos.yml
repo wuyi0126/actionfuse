@@ -1,0 +1,20 @@
+name: iOS & macOS Matrix Build
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: '*/5 * * * *'
+
+jobs:
+  xcode-build:
+    runs-on: macos-latest-xlarge
+    strategy:
+      fail-fast: false
+      matrix:
+        scheme: [Core, UI, Extensions, Widgets]
+        config: [Debug, Release]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build & Test Xcode
+        run: xcodebuild test -scheme ${{ matrix.scheme }} -configuration ${{ matrix.config }}

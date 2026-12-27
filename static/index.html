@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ActionFuse — GitHub Actions &amp; AI Agent Circuit Breaker</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">⚡</div>
+        <div>
+          <div class="brand-name">ActionFuse</div>
+          <div class="brand-sub">CI/CD Circuit Breaker</div>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-btn active" data-tab="overview">
+          <span class="nav-dot"></span> Mission Control
+        </button>
+        <button class="nav-btn" data-tab="auditor">
+          <span class="nav-dot"></span> YAML Risk Auditor
+        </button>
+        <button class="nav-btn" data-tab="policies">
+          <span class="nav-dot"></span> Breaker Policies
+        </button>
+        <button class="nav-btn" data-tab="incidents">
+          <span class="nav-dot"></span> Incidents &amp; Audit
+          <span class="pill-count" id="nav-incident-count">0</span>
+        </button>
+        <button class="nav-btn" data-tab="connect">
+          <span class="nav-dot"></span> GitHub App &amp; Action
+        </button>
+        <button class="nav-btn" data-tab="billing">
+          <span class="nav-dot"></span> Billing &amp; Plans
+          <span class="pill-plan" id="nav-plan-badge">TEAM</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="mode-badge" id="runtime-mode-badge">
+          <span class="status-pulse"></span>
+          <span id="runtime-mode-text">Loading...</span>
+        </div>
+        <div class="sidebar-note">
+          Surgical per-workflow isolation.<br />
+          Never freezes production deploys.
+        </div>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <header class="topbar">
+        <div>
+          <h1 id="page-title">Mission Control</h1>
+          <p class="subtitle" id="page-subtitle">Real-time GitHub Actions runaway spend guard &amp; AI coding agent loop interceptor</p>
+        </div>
+        <div class="topbar-actions">
+          <button class="btn btn-ghost" id="btn-refresh">Refresh</button>
+          <button class="btn btn-danger-outline" id="btn-reset-demo">Clear Demo Data</button>
+        </div>
+      </header>
+
+      <div id="toast-container" class="toast-container"></div>
+
+      <!-- TAB 1: OVERVIEW -->
+      <section class="tab-panel active" id="tab-overview">
+        <div class="sim-banner">
+          <div class="sim-header">
+            <div>
+              <div class="sim-title">Interactive Runaway Attack Simulator</div>
+              <div class="sim-desc">Fire real GitHub <code>workflow_run</code> payloads into the live circuit breaker engine to verify surgical isolation in 1 click.</div>
+            </div>
+          </div>
+          <div class="sim-buttons">
+            <button class="btn btn-primary" data-sim="ai_agent_pr_loop">
+              🤖 Simulate Claude/Codex PR Loop
+            </button>
+            <button class="btn btn-warning" data-sim="macos_matrix_spike">
+              🍎 Simulate macOS Matrix Spike
+            </button>
+            <button class="btn btn-danger" data-sim="recursive_pat_storm">
+              🌀 Simulate Recursive PAT Storm
+            </button>
+            <button class="btn btn-success" data-sim="safe_prod_deploy">
+              🛡️ Fire Protected Prod Deploy
+            </button>
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">24h CI Runner Spend</div>
+            <div class="kpi-value" id="kpi-spend">$0.00</div>
+            <div class="kpi-meta" id="kpi-projected">Projected: $0.00 / mo</div>
+          </div>
+          <div class="kpi-card kpi-emerald">
+            <div class="kpi-label">Est. Runaway Burn Saved</div>
+            <div class="kpi-value" id="kpi-saved">$0.00</div>
+            <div class="kpi-meta" id="kpi-intercepted">0 runs auto-cancelled</div>
+          </div>
+          <div class="kpi-card kpi-red">
+            <div class="kpi-label">Active Breakers Tripped</div>
+            <div class="kpi-value" id="kpi-tripped">0</div>
+            <div class="kpi-meta">Scoped strictly to offending branch</div>
+          </div>
+          <div class="kpi-card kpi-blue">
+            <div class="kpi-label">Protected Deploys Unblocked</div>
+            <div class="kpi-value" id="kpi-protected">0</div>
+            <div class="kpi-meta">deploy-prod.yml never frozen</div>
+          </div>
+        </div>
+
+        <div class="grid-two">
+          <div class="card">
+            <div class="card-header">
+              <h2>Active &amp; Recent Circuit Breakers</h2>
+              <span class="tag tag-neutral" id="breaker-summary-tag">All Clear</span>
+            </div>
+            <div id="breakers-list" class="stack-list">
+              <div class="empty-state">No breakers tripped yet. Run a simulator scenario above to see ActionFuse trip surgically.</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2>Spend &amp; Interception by Workflow</h2>
+              <span class="tag tag-neutral">Real GitHub Runner Rates</span>
+            </div>
+            <div id="workflow-chart" class="chart-box">
+              <div class="empty-state">No workflow telemetry recorded yet.</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>Live Webhook Stream (<code>workflow_run</code>)</h2>
+            <span class="tag tag-neutral" id="runs-count-tag">0 events</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Repository / Workflow</th>
+                  <th>Branch &amp; Actor</th>
+                  <th>Runner &amp; Jobs</th>
+                  <th>Est. Cost</th>
+                  <th>Decision</th>
+                </tr>
+              </thead>
+              <tbody id="runs-tbody">
+                <tr><td colspan="6" class="empty-cell">Waiting for GitHub webhook events or simulator triggers...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: YAML RISK AUDITOR -->
+      <section class="tab-panel" id="tab-auditor">
+        <div class="card">
+          <div class="card-header">
+            <h2>GitHub Actions YAML Runaway-Cost Auditor</h2>
+            <div class="preset-bar" id="yaml-presets"></div>
+          </div>
+          <p class="muted-text">
+            Scans any <code>.github/workflows/*.yml</code> against 8 runaway-bill rules (<code>AF001</code>–<code>AF008</code>):
+            missing <code>concurrency</code>, 360-minute default timeouts, macOS/large runner exposure, matrix explosions, recursive PAT pushes, and bot comment loops.
+          </p>
+          <div class="auditor-controls">
+            <input type="text" id="yaml-filename" class="input" value="ci-tests.yml" placeholder="workflow filename" />
+            <button class="btn btn-primary" id="btn-run-audit">Run 8-Point Audit &amp; Auto-Patch</button>
+          </div>
+          <textarea id="yaml-input" class="code-editor" rows="15" spellcheck="false" placeholder="Paste your .github/workflows/*.yml here..."></textarea>
+        </div>
+
+        <div id="audit-results-container" class="hidden">
+          <div class="kpi-grid kpi-grid-3">
+            <div class="kpi-card">
+              <div class="kpi-label">Runaway Risk Score</div>
+              <div class="kpi-value" id="audit-risk-score">0 / 100</div>
+              <div class="kpi-meta" id="audit-grade">—</div>
+            </div>
+            <div class="kpi-card kpi-red">
+              <div class="kpi-label">Worst-Case 24h Exposure</div>
+              <div class="kpi-value" id="audit-exposure">$0.00</div>
+              <div class="kpi-meta" id="audit-runner-meta">—</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Findings Detected</div>
+              <div class="kpi-value" id="audit-finding-count">0</div>
+              <div class="kpi-meta">Auto-patch ready below</div>
+            </div>
+          </div>
+
+          <div class="grid-two">
+            <div class="card">
+              <div class="card-header">
+                <h2>Security &amp; Cost Findings</h2>
+              </div>
+              <div id="audit-findings-list" class="stack-list"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h2>Auto-Patched Safe YAML</h2>
+                <button class="btn btn-ghost btn-sm" id="btn-copy-patched">Copy Patched YAML</button>
+              </div>
+              <pre id="audit-patched-yaml" class="code-output"></pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: POLICIES -->
+      <section class="tab-panel" id="tab-policies">
+        <div class="grid-two">
+          <div class="card">
+            <div class="card-header">
+              <h2>Active Breaker Policies</h2>
+            </div>
+            <div id="policies-list" class="stack-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2>Create New Surgical Breaker Policy</h2>
+            </div>
+            <form id="policy-form" class="form-grid">
+              <label>
+                Policy Name
+                <input class="input" name="name" required placeholder="e.g. Frontend PR Loop Guard" />
+              </label>
+              <div class="form-row-2">
+                <label>
+                  Repo Glob Pattern
+                  <input class="input" name="repo_pattern" value="*" />
+                </label>
+                <label>
+                  Workflow Glob Pattern
+                  <input class="input" name="workflow_pattern" value="*" />
+                </label>
+              </div>
+              <div class="form-row-3">
+                <label>
+                  Max Runs / Window
+                  <input class="input" type="number" name="max_runs_per_window" value="5" min="2" />
+                </label>
+                <label>
+                  Window (min)
+                  <input class="input" type="number" name="window_minutes" value="15" min="1" />
+                </label>
+                <label>
+                  Max Consecutive Fails
+                  <input class="input" type="number" name="max_consecutive_failures" value="3" min="2" />
+                </label>
+              </div>
+              <div class="form-row-3">
+                <label>
+                  Max Hourly USD ($)
+                  <input class="input" type="number" step="0.5" name="max_hourly_usd" value="8" min="1" />
+                </label>
+                <label>
+                  Max Daily USD ($)
+                  <input class="input" type="number" step="1" name="max_daily_usd" value="30" min="1" />
+                </label>
+                <label>
+                  Max Job Min
+                  <input class="input" type="number" name="max_run_minutes" value="45" min="5" />
+                </label>
+              </div>
+              <label>
+                Protected Workflows (Never Frozen — CSV)
+                <input class="input" name="protected_workflows" value="deploy-prod.yml,release.yml,hotfix.yml" />
+              </label>
+              <div class="checkbox-row">
+                <label class="checkbox-label"><input type="checkbox" name="ai_agent_strict" checked /> Stricter AI Agent Detection</label>
+                <label class="checkbox-label"><input type="checkbox" name="auto_disable_workflow" /> Auto-disable workflow on storm</label>
+                <label class="checkbox-label"><input type="checkbox" name="dry_run" /> Dry-Run Only</label>
+              </div>
+              <button type="submit" class="btn btn-primary">Save Breaker Policy</button>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: INCIDENTS -->
+      <section class="tab-panel" id="tab-incidents">
+        <div class="card">
+          <div class="card-header">
+            <h2>Forensic Incident Log &amp; API Actions</h2>
+          </div>
+          <div id="incidents-list" class="stack-list">
+            <div class="empty-state">No circuit-breaker incidents yet.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: CONNECT GITHUB APP & PLG ACTION -->
+      <section class="tab-panel" id="tab-connect">
+        <div class="grid-two">
+          <div class="card">
+            <div class="card-header">
+              <h2>1. 1-Click GitHub App Installation (Recommended)</h2>
+              <span class="tag tag-neutral" id="gh-app-status-tag">Manifest Ready</span>
+            </div>
+            <p class="muted-text">
+              Register ActionFuse as a dedicated GitHub App in one click with minimal scopes
+              (<code>actions:write</code>, <code>pull_requests:write</code>, <code>metadata:read</code>) — no personal tokens required.
+            </p>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <form id="gh-manifest-form" method="post" action="https://github.com/settings/apps/new" target="_blank">
+                <input type="hidden" name="manifest" id="gh-manifest-input" value="" />
+                <button type="submit" class="btn btn-primary">⚡ Register GitHub App on GitHub</button>
+              </form>
+              <button class="btn btn-ghost" id="btn-sim-install">Simulate Org Install (Local Test)</button>
+            </div>
+            <div class="step-box">
+              <div class="step-label">Connected Organizations &amp; Installations</div>
+              <div id="installations-list" class="stack-list">
+                <div class="empty-state">No GitHub App installations connected yet.</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2>2. Free PLG GitHub Action (<code>actionfuse-scan</code>)</h2>
+              <button class="btn btn-ghost btn-sm" id="btn-copy-action-snippet">Copy Workflow</button>
+            </div>
+            <p class="muted-text">
+              Drop this 10-line workflow into any repo to automatically audit PRs for $35k runaway risks and post Auto-Patched YAML comments.
+            </p>
+            <pre class="code-output" id="action-snippet">name: ActionFuse Runaway Bill Audit
+on:
+  pull_request:
+    paths: ['.github/workflows/**']
+
+permissions:
+  pull-requests: write
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actionfuse/actionfuse-scan@v1
+        with:
+          fail-on-critical: true
+          comment-pr: true</pre>
+            <div class="step-box">
+              <div class="step-label">Direct Webhook &amp; Env Setup (Self-Hosted)</div>
+              <code class="code-inline" id="webhook-url-display">http://127.0.0.1:8787/api/webhooks/github</code>
+              <pre class="code-output">export GITHUB_APP_ID="123456"
+export GITHUB_APP_PRIVATE_KEY_PATH="./actionfuse.private-key.pem"
+export GITHUB_WEBHOOK_SECRET="whsec_..."
+python3 server.py --host 0.0.0.0 --port 8787</pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 6: BILLING & PLANS -->
+      <section class="tab-panel" id="tab-billing">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Workspace Subscription &amp; Entitlements</h2>
+              <p class="muted-text" id="billing-status-summary">Loading subscription details...</p>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-ghost btn-sm" id="btn-export-csv">Export Incidents CSV</button>
+              <button class="btn btn-ghost btn-sm" id="btn-export-json">Export Incidents JSON</button>
+              <button class="btn btn-ghost btn-sm" id="btn-billing-portal">Stripe Billing Portal</button>
+            </div>
+          </div>
+          <div class="quota-bar-wrap">
+            <div class="bar-labels">
+              <span id="quota-label">Monitored Repositories: 0 / 9999</span>
+              <span id="stripe-mode-tag" class="tag tag-neutral">Stripe Sandbox</span>
+            </div>
+            <div class="bar-track"><div class="bar-fill protected" id="quota-fill" style="width:4%"></div></div>
+          </div>
+        </div>
+
+        <div class="plans-grid" id="plans-grid"></div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>Stripe Webhook Configuration &amp; Recent Billing Events</h2>
+            <code class="code-inline" id="stripe-webhook-url">http://127.0.0.1:8787/api/webhooks/stripe</code>
+          </div>
+          <div id="billing-events-list" class="stack-list">
+            <div class="empty-state">No Stripe billing events recorded yet.</div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
