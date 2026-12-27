@@ -4,34 +4,54 @@ const state = {
   dashboard: null,
   examples: {},
   lastPatchedYaml: "",
+  lastDiffText: "",
+  runFilter: "all",
+  runSearch: "",
+  lang: localStorage.getItem("actionfuse_lang") || "en",
+  activeTab: "overview",
 };
 
-const TAB_META = {
-  overview: {
-    title: "Mission Control",
-    subtitle: "Real-time GitHub Actions runaway spend guard & AI coding agent loop interceptor",
+const I18N = {
+  en: {
+    langBtn: "中文",
+    refresh: "Refresh",
+    clearDemo: "Clear Demo Data",
+    tabs: {
+      overview: ["Mission Control", "Real-time GitHub Actions runaway spend guard & AI coding agent loop interceptor"],
+      auditor: ["YAML Risk Auditor & Auto-Patcher", "Detect missing concurrency, 6-hour default timeouts, hidden matrix.os macOS runners, PAT loops & unbounded AI actions"],
+      policies: ["Surgical Breaker Policies", "Configure per-workflow velocity caps, burn limits, and protected production allowlists"],
+      incidents: ["Incidents & Forensic Audit Log", "Complete record of tripped breakers, GitHub API cancellations, and prevented runaway spend"],
+      connect: ["GitHub App & PLG Action", "1-click GitHub App installation, PR comments, and open-source actionfuse-scan CI wedge"],
+      billing: ["Billing, Subscriptions & Compliance Export", "Stripe Checkout, real-time plan entitlements, repo quotas, and FinOps audit exports"],
+    },
   },
-  auditor: {
-    title: "YAML Risk Auditor & Auto-Patcher",
-    subtitle: "Detect missing concurrency, 6-hour default timeouts, macOS matrix explosions, and recursive PAT loops",
-  },
-  policies: {
-    title: "Surgical Breaker Policies",
-    subtitle: "Configure per-workflow velocity caps, burn limits, and protected production allowlists",
-  },
-  incidents: {
-    title: "Incidents & Forensic Audit Log",
-    subtitle: "Complete record of tripped breakers, GitHub API cancellations, and prevented runaway spend",
-  },
-  connect: {
-    title: "GitHub App & PLG Action",
-    subtitle: "1-click GitHub App installation, PR comments, and open-source actionfuse-scan CI wedge",
-  },
-  billing: {
-    title: "Billing, Subscriptions & Compliance Export",
-    subtitle: "Stripe Checkout, real-time plan entitlements, repo quotas, and FinOps audit exports",
+  zh: {
+    langBtn: "EN",
+    refresh: "刷新数据",
+    clearDemo: "清空演示数据",
+    tabs: {
+      overview: ["实时熔断控制台", "GitHub Actions 失控账单护盾 · AI 编程 Agent 死循环精准拦截"],
+      auditor: ["YAML 风险体检与自动修补", "9 项高危配置扫描（AF001–AF009）：并发取消、6 小时默认超时、隐藏 macOS 矩阵、PAT 递归与无界 AI Action"],
+      policies: ["外科手术式熔断策略", "按仓库与工作流配置频次上限、费用硬帽与生产发布保护白名单"],
+      incidents: ["拦截事件与审计日志", "完整追踪每次熔断触发、GitHub API 自动取消动作与预计挽回损失"],
+      connect: ["GitHub App 与引流 Action", "一键注册 GitHub App、PR 自动解释评论与开源 actionfuse-scan 工作流"],
+      billing: ["订阅计费与合规导出", "Stripe 结账、套餐权益门控、仓库配额与 CSV/JSON 审计报告导出"],
+    },
   },
 };
+
+function applyLanguage() {
+  const dict = I18N[state.lang] || I18N.en;
+  const btn = document.getElementById("btn-lang-toggle");
+  if (btn) btn.textContent = dict.langBtn;
+  const rBtn = document.getElementById("btn-refresh");
+  if (rBtn) rBtn.textContent = dict.refresh;
+  const cBtn = document.getElementById("btn-reset-demo");
+  if (cBtn) cBtn.textContent = dict.clearDemo;
+  const meta = dict.tabs[state.activeTab] || dict.tabs.overview;
+  document.getElementById("page-title").textContent = meta[0];
+  document.getElementById("page-subtitle").textContent = meta[1];
+}
 
 function esc(str) {
   return String(str ?? "")
@@ -77,11 +97,80 @@ async function api(path, options = {}) {
 }
 
 function switchTab(tabId) {
+  state.activeTab = tabId;
   document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabId));
   document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tabId}`));
-  const meta = TAB_META[tabId] || TAB_META.overview;
-  document.getElementById("page-title").textContent = meta.title;
-  document.getElementById("page-subtitle").textContent = meta.subtitle;
+  applyLanguage();
+}
+
+function renderRunsTable() {
+  const runs = (state.dashboard && state.dashboard.runs) || [];
+  const q = state.runSearch.trim().toLowerCase();
+  const filtered = runs.filter((r) => {
+    if (state.runFilter === "blocked" && r.breaker_action === "ALLOW") return false;
+    if (state.runFilter === "ai" && !r.is_ai_agent) return false;
+    if (state.runFilter === "protected" && !r.is_protected) return false;
+    if (q) {
+      const hay = `${r.repo} ${r.workflow_name} ${r.workflow_path} ${r.branch} ${r.actor} ${r.agent_name} ${r.runner_label}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  document.getElementById("runs-count-tag").textContent = `${filtered.length} / ${runs.length} event(s)`;
+  const tbody = document.getElementById("runs-tbody");
+  if (!filtered.length) {
+    tbody.innerHTML = `<tr><td colspan="6" class="empty-cell">No matching workflow_run events.</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = filtered
+    .map((r) => {
+      const blocked = r.breaker_action !== "ALLOW";
+      const aiBadge = r.is_ai_agent ? `<span class="tag tag-ai">${esc(r.agent_name || "AI Agent")}</span>` : "";
+      const protBadge = r.is_protected ? `<span class="tag tag-safe">PROTECTED</span>` : "";
+      const actionBadge = blocked
+        ? `<span class="tag tag-critical">${esc(r.breaker_action)}</span>`
+        : `<span class="tag tag-safe">ALLOW</span>`;
+      return `
+        <tr>
+          <td><code>${esc(fmtTime(r.created_at))}</code></td>
+          <td>
+            <div><strong>${esc(r.workflow_name)}</strong> ${protBadge}</div>
+            <div class="item-meta">${esc(r.repo)} · <code>${esc(r.workflow_path.split("/").pop())}</code></div>
+          </td>
+          <td>
+            <div><code>${esc(r.branch)}</code></div>
+            <div class="item-meta">${esc(r.actor)} ${aiBadge}</div>
+          </td>
+          <td>
+            <div><code>${esc(r.runner_label)}</code></div>
+            <div class="item-meta">${r.job_count} job(s) · ${Math.round(r.duration_seconds / 60)}m</div>
+          </td>
+          <td><strong>${fmtUsd(r.estimated_cost_usd)}</strong></td>
+          <td>${actionBadge}</td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+function renderDiffView(diffText) {
+  const el = document.getElementById("audit-diff-view");
+  if (!el) return;
+  if (!diffText || !diffText.trim()) {
+    el.innerHTML = `<div class="diff-line diff-ctx">No changes needed — workflow is already hardened.</div>`;
+    return;
+  }
+  el.innerHTML = diffText
+    .split("\n")
+    .map((line) => {
+      let cls = "diff-ctx";
+      if (line.startsWith("@@")) cls = "diff-hunk";
+      else if (line.startsWith("+") && !line.startsWith("+++")) cls = "diff-add";
+      else if (line.startsWith("-") && !line.startsWith("---")) cls = "diff-del";
+      return `<div class="diff-line ${cls}">${esc(line)}</div>`;
+    })
+    .join("");
 }
 
 function renderDashboard(data) {
@@ -262,42 +351,8 @@ function renderDashboard(data) {
       .join("");
   }
 
-  // Live runs table
-  document.getElementById("runs-count-tag").textContent = `${runs.length} event(s)`;
-  const tbody = document.getElementById("runs-tbody");
-  if (!runs.length) {
-    tbody.innerHTML = `<tr><td colspan="6" class="empty-cell">Waiting for GitHub webhook events or simulator triggers...</td></tr>`;
-  } else {
-    tbody.innerHTML = runs
-      .map((r) => {
-        const blocked = r.breaker_action !== "ALLOW";
-        const aiBadge = r.is_ai_agent ? `<span class="tag tag-ai">${esc(r.agent_name || "AI Agent")}</span>` : "";
-        const protBadge = r.is_protected ? `<span class="tag tag-safe">PROTECTED</span>` : "";
-        const actionBadge = blocked
-          ? `<span class="tag tag-critical">${esc(r.breaker_action)}</span>`
-          : `<span class="tag tag-safe">ALLOW</span>`;
-        return `
-          <tr>
-            <td><code>${esc(fmtTime(r.created_at))}</code></td>
-            <td>
-              <div><strong>${esc(r.workflow_name)}</strong> ${protBadge}</div>
-              <div class="item-meta">${esc(r.repo)} · <code>${esc(r.workflow_path.split("/").pop())}</code></div>
-            </td>
-            <td>
-              <div><code>${esc(r.branch)}</code></div>
-              <div class="item-meta">${esc(r.actor)} ${aiBadge}</div>
-            </td>
-            <td>
-              <div><code>${esc(r.runner_label)}</code></div>
-              <div class="item-meta">${r.job_count} job(s) · ${Math.round(r.duration_seconds / 60)}m</div>
-            </td>
-            <td><strong>${fmtUsd(r.estimated_cost_usd)}</strong></td>
-            <td>${actionBadge}</td>
-          </tr>
-        `;
-      })
-      .join("");
-  }
+  // Live runs table (supports search & filter chips)
+  renderRunsTable();
 
   // Policies list
   const pList = document.getElementById("policies-list");
@@ -419,7 +474,9 @@ async function runYamlAudit() {
     document.getElementById("audit-runner-meta").textContent = `Highest runner: ${rep.highest_runner} ($${rep.highest_runner_rate_usd_min}/min · ${rep.total_matrix_jobs} matrix jobs)`;
     document.getElementById("audit-finding-count").textContent = String(rep.findings.length);
     state.lastPatchedYaml = rep.patched_yaml;
+    state.lastDiffText = rep.diff_text || "";
     document.getElementById("audit-patched-yaml").textContent = rep.patched_yaml;
+    renderDiffView(state.lastDiffText);
 
     const fList = document.getElementById("audit-findings-list");
     if (!rep.findings.length) {
@@ -643,8 +700,43 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
+  document.getElementById("btn-lang-toggle")?.addEventListener("click", () => {
+    state.lang = state.lang === "en" ? "zh" : "en";
+    localStorage.setItem("actionfuse_lang", state.lang);
+    applyLanguage();
+  });
+
+  document.getElementById("runs-search")?.addEventListener("input", (e) => {
+    state.runSearch = e.target.value || "";
+    renderRunsTable();
+  });
+
+  document.querySelectorAll("[data-filter]").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      document.querySelectorAll("[data-filter]").forEach((c) => c.classList.remove("active"));
+      chip.classList.add("active");
+      state.runFilter = chip.dataset.filter;
+      renderRunsTable();
+    });
+  });
+
+  document.getElementById("btn-view-diff")?.addEventListener("click", () => {
+    document.getElementById("btn-view-diff").classList.add("active");
+    document.getElementById("btn-view-patched").classList.remove("active");
+    document.getElementById("audit-diff-view").classList.remove("hidden");
+    document.getElementById("audit-patched-yaml").classList.add("hidden");
+  });
+
+  document.getElementById("btn-view-patched")?.addEventListener("click", () => {
+    document.getElementById("btn-view-patched").classList.add("active");
+    document.getElementById("btn-view-diff").classList.remove("active");
+    document.getElementById("audit-patched-yaml").classList.remove("hidden");
+    document.getElementById("audit-diff-view").classList.add("hidden");
+  });
+
   const urlTab = new URLSearchParams(window.location.search).get("tab");
-  if (urlTab && TAB_META[urlTab]) switchTab(urlTab);
+  if (urlTab && I18N.en.tabs[urlTab]) state.activeTab = urlTab;
+  switchTab(state.activeTab);
 
   refreshDashboard();
   loadExamples();

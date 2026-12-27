@@ -59,8 +59,10 @@
           <p class="subtitle" id="page-subtitle">Real-time GitHub Actions runaway spend guard &amp; AI coding agent loop interceptor</p>
         </div>
         <div class="topbar-actions">
-          <button class="btn btn-ghost" id="btn-refresh">Refresh</button>
-          <button class="btn btn-danger-outline" id="btn-reset-demo">Clear Demo Data</button>
+          <button class="btn btn-ghost" id="btn-lang-toggle" title="Switch English / 中文">中文</button>
+          <a class="btn btn-ghost" href="/api/metrics" target="_blank" style="text-decoration:none;">Prometheus</a>
+          <button class="btn btn-ghost" id="btn-refresh" data-i18n="refresh">Refresh</button>
+          <button class="btn btn-danger-outline" id="btn-reset-demo" data-i18n="clearDemo">Clear Demo Data</button>
         </div>
       </header>
 
@@ -76,17 +78,20 @@
             </div>
           </div>
           <div class="sim-buttons">
+            <button class="btn btn-showcase" data-sim="full_showcase">
+              ⚡ Run Full Showcase (All 4 Scenarios)
+            </button>
             <button class="btn btn-primary" data-sim="ai_agent_pr_loop">
-              🤖 Simulate Claude/Codex PR Loop
+              🤖 Claude/Codex PR Loop
             </button>
             <button class="btn btn-warning" data-sim="macos_matrix_spike">
-              🍎 Simulate macOS Matrix Spike
+              🍎 macOS Matrix Spike
             </button>
             <button class="btn btn-danger" data-sim="recursive_pat_storm">
-              🌀 Simulate Recursive PAT Storm
+              🌀 Recursive PAT Storm
             </button>
             <button class="btn btn-success" data-sim="safe_prod_deploy">
-              🛡️ Fire Protected Prod Deploy
+              🛡️ Protected Prod Deploy
             </button>
           </div>
         </div>
@@ -138,8 +143,15 @@
 
         <div class="card">
           <div class="card-header">
-            <h2>Live Webhook Stream (<code>workflow_run</code>)</h2>
-            <span class="tag tag-neutral" id="runs-count-tag">0 events</span>
+            <h2 data-i18n="liveStream">Live Webhook Stream (<code>workflow_run</code>)</h2>
+            <div class="filter-bar">
+              <input type="text" id="runs-search" class="input input-sm" placeholder="Filter repo, workflow, actor..." />
+              <button class="chip active" data-filter="all">All</button>
+              <button class="chip" data-filter="blocked">Blocked</button>
+              <button class="chip" data-filter="ai">AI Agents</button>
+              <button class="chip" data-filter="protected">Protected</button>
+              <span class="tag tag-neutral" id="runs-count-tag">0 events</span>
+            </div>
           </div>
           <div class="table-wrap">
             <table>
@@ -169,12 +181,12 @@
             <div class="preset-bar" id="yaml-presets"></div>
           </div>
           <p class="muted-text">
-            Scans any <code>.github/workflows/*.yml</code> against 8 runaway-bill rules (<code>AF001</code>–<code>AF008</code>):
-            missing <code>concurrency</code>, 360-minute default timeouts, macOS/large runner exposure, matrix explosions, recursive PAT pushes, and bot comment loops.
+            Scans any <code>.github/workflows/*.yml</code> against 9 runaway-bill rules (<code>AF001</code>–<code>AF009</code>):
+            missing <code>concurrency</code>, 360-minute default timeouts, hidden <code>matrix.os</code> macOS exposure, unbounded matrices, recursive PAT pushes, bot comment loops, and unbounded AI agent actions.
           </p>
           <div class="auditor-controls">
             <input type="text" id="yaml-filename" class="input" value="ci-tests.yml" placeholder="workflow filename" />
-            <button class="btn btn-primary" id="btn-run-audit">Run 8-Point Audit &amp; Auto-Patch</button>
+            <button class="btn btn-primary" id="btn-run-audit">Run 9-Point Audit &amp; Auto-Patch</button>
           </div>
           <textarea id="yaml-input" class="code-editor" rows="15" spellcheck="false" placeholder="Paste your .github/workflows/*.yml here..."></textarea>
         </div>
@@ -208,10 +220,15 @@
 
             <div class="card">
               <div class="card-header">
-                <h2>Auto-Patched Safe YAML</h2>
-                <button class="btn btn-ghost btn-sm" id="btn-copy-patched">Copy Patched YAML</button>
+                <h2>Auto-Patch Preview</h2>
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <button class="chip active" id="btn-view-diff">Unified Diff</button>
+                  <button class="chip" id="btn-view-patched">Full Patched YAML</button>
+                  <button class="btn btn-ghost btn-sm" id="btn-copy-patched">Copy Patched YAML</button>
+                </div>
               </div>
-              <pre id="audit-patched-yaml" class="code-output"></pre>
+              <div id="audit-diff-view" class="diff-viewer"></div>
+              <pre id="audit-patched-yaml" class="code-output hidden"></pre>
             </div>
           </div>
         </div>
@@ -350,7 +367,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - uses: actionfuse/actionfuse-scan@v1
+      - uses: wuyi0126/actionfuse@v1
         with:
           fail-on-critical: true
           comment-pr: true</pre>

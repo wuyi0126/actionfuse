@@ -37,6 +37,7 @@ def main() -> int:
     scan_p = sub.add_parser("scan", help="Scan a workflow file or repository directory")
     scan_p.add_argument("target", help="Workflow .yml file or repository directory")
     scan_p.add_argument("--fix", action="store_true", help="Write hardened .patched.yml next to vulnerable files")
+    scan_p.add_argument("--diff", action="store_true", help="Print unified diff for auto-patched guardrails")
     scan_p.add_argument("--in-place", action="store_true", help="Overwrite files in place when --fix is set")
     scan_p.add_argument("--json", action="store_true", help="Emit machine-readable JSON output")
     scan_p.add_argument(
@@ -88,6 +89,8 @@ def main() -> int:
                 print(f"      Exposure: ${f['estimated_exposure_usd']:,.2f} | Fix: {f['remediation']}")
             if r.get("patched_output_path"):
                 print(f"  -> Auto-patched YAML written to: {r['patched_output_path']}")
+            if args.diff and r.get("diff_text"):
+                print("\n" + r["diff_text"])
         print("\n" + "-" * 72)
         print(f"Scanned {len(reports)} file(s). Combined worst-case 24h runaway exposure: ${total_exposure:,.2f}")
         print("-" * 72)

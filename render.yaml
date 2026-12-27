@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: actionfuse
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/health
+    disk:
+      name: actionfuse-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: ACTIONFUSE_HOST
+        value: 0.0.0.0
+      - key: ACTIONFUSE_PORT
+        value: "8787"
+      - key: ACTIONFUSE_DB
+        value: /data/actionfuse.db

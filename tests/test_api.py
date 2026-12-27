@@ -172,6 +172,36 @@ class TestLiveAPI(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertTrue(deleted["deleted"])
 
+    def test_prometheus_metrics_security_headers_showcase_and_admin_auth(self):
+        st_show, show = self._req("POST", "/api/simulate/full_showcase", {})
+        self.assertEqual(st_show, 200)
+        self.assertEqual(show["final_decision"], "TRIPPED_AND_ISOLATED")
+
+        st_m, hdrs_m, body_m = self._raw_req("GET", "/api/metrics")
+        self.assertEqual(st_m, 200)
+        self.assertEqual(hdrs_m.get("x-content-type-options"), "nosniff")
+        self.assertEqual(hdrs_m.get("x-frame-options"), "DENY")
+        text = body_m.decode("utf-8")
+        self.assertIn("actionfuse_estimated_saved_usd", text)
+        self.assertIn("actionfuse_active_breakers_tripped 3", text)
+        self.assertIn("actionfuse_protected_deploys_passed_total 1", text)
+
+        # Enforce admin token on write APIs when configured
+        self.app.admin_token = "secret-admin-tok"
+        try:
+            st_unauth, _ = self._req("POST", "/api/policies", {"name": "Blocked"})
+            self.assertEqual(st_unauth, 401)
+            st_auth, created = self._req(
+                "POST",
+                "/api/policies",
+                {"name": "Authorized"},
+                headers={"Authorization": "Bearer secret-admin-tok"},
+            )
+            self.assertEqual(st_auth, 201)
+            self.assertEqual(created["policy"]["name"], "Authorized")
+        finally:
+            self.app.admin_token = ""
+
 
 if __name__ == "__main__":
     unittest.main()

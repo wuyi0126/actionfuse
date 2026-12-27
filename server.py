@@ -27,6 +27,7 @@ from actionfuse.yaml_auditor import audit_workflow_yaml
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 EXAMPLES_DIR = os.path.join(BASE_DIR, "examples")
+MAX_REQUEST_BODY_BYTES = 1024 * 1024  # 1 MB guard against payload DoS
 
 
 class ActionFuseApp:
@@ -52,6 +53,7 @@ class ActionFuseApp:
             billing=self.billing,
         )
         self.webhook_secret = webhook_secret or os.environ.get("GITHUB_WEBHOOK_SECRET", "").strip()
+        self.admin_token = os.environ.get("ACTIONFUSE_ADMIN_TOKEN", "").strip()
 
     def load_examples(self) -> Dict[str, Dict[str, str]]:
         catalog = {
@@ -63,7 +65,12 @@ class ActionFuseApp:
             "vulnerable_macos": {
                 "filename": "vulnerable_macos.yml",
                 "label": "macOS XLarge Matrix Explosion (Critical)",
-                "description": "12-job macOS xlarge matrix with fail-fast: false and 5-minute cron schedule.",
+                "description": "8-job macOS xlarge matrix with fail-fast: false and 5-minute cron schedule.",
+            },
+            "vulnerable_claude_action": {
+                "filename": "vulnerable_claude_action.yml",
+                "label": "Unbounded Claude Code Action + Matrix macOS (AF009)",
+                "description": "claude-code-action without max_turns combined with hidden macos-latest inside matrix.os.",
             },
             "safe_prod_deploy": {
                 "filename": "safe_prod_deploy.yml",
@@ -94,6 +101,9 @@ def make_handler(app: ActionFuseApp):
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("Connection", "close")
             for k, v in (extra_headers or {}).items():
                 self.send_header(k, v)
@@ -117,15 +127,27 @@ def make_handler(app: ActionFuseApp):
                 data = fh.read()
             self._send_bytes(HTTPStatus.OK, data, ctype)
 
-        def _read_body(self) -> Tuple[bytes, Optional[Dict[str, Any]]]:
+        def _read_body(self) -> Tuple[bytes, Optional[Dict[str, Any]], bool]:
             length = int(self.headers.get("Content-Length", "0") or "0")
+            if length > MAX_REQUEST_BODY_BYTES:
+                return b"", None, True
             raw = self.rfile.read(length) if length > 0 else b""
             if not raw:
-                return raw, {}
+                return raw, {}, False
             try:
-                return raw, json.loads(raw.decode("utf-8"))
+                return raw, json.loads(raw.decode("utf-8")), False
             except json.JSONDecodeError:
-                return raw, None
+                return raw, None, False
+
+        def _require_admin(self) -> bool:
+            """If ACTIONFUSE_ADMIN_TOKEN is set, enforce Bearer token on admin write APIs."""
+            if not app.admin_token:
+                return True
+            auth = self.headers.get("Authorization", "").strip()
+            if auth == f"Bearer {app.admin_token}":
+                return True
+            self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "Missing or invalid Authorization: Bearer <ACTIONFUSE_ADMIN_TOKEN>"})
+            return False
 
         def _base_url(self) -> str:
             host = self.headers.get("Host") or "127.0.0.1:8787"
@@ -143,13 +165,42 @@ def make_handler(app: ActionFuseApp):
                     {
                         "status": "ok",
                         "service": "ActionFuse",
-                        "version": "0.2.0",
+                        "version": "1.0.0",
                         "live_github_mode": app.gh.live_mode or app.app_manager.configured,
                         "github_app_configured": app.app_manager.configured,
                         "live_stripe_mode": app.billing.live_stripe_mode,
                         "hmac_verification_enabled": bool(app.webhook_secret),
+                        "admin_auth_enabled": bool(app.admin_token),
                     },
                 )
+                return
+
+            if path == "/api/metrics":
+                st = app.db.get_dashboard_stats()
+                prom = "\n".join(
+                    [
+                        "# HELP actionfuse_spend_24h_usd Estimated GitHub Actions runner spend over last 24h in USD",
+                        "# TYPE actionfuse_spend_24h_usd gauge",
+                        f"actionfuse_spend_24h_usd {st['spend_24h_usd']}",
+                        "# HELP actionfuse_estimated_saved_usd Cumulative runaway CI spend prevented in USD",
+                        "# TYPE actionfuse_estimated_saved_usd counter",
+                        f"actionfuse_estimated_saved_usd {st['estimated_saved_usd']}",
+                        "# HELP actionfuse_active_breakers_tripped Number of currently tripped workflow circuit breakers",
+                        "# TYPE actionfuse_active_breakers_tripped gauge",
+                        f"actionfuse_active_breakers_tripped {st['active_breakers_tripped']}",
+                        "# HELP actionfuse_runs_total Total workflow runs evaluated",
+                        "# TYPE actionfuse_runs_total counter",
+                        f"actionfuse_runs_total {st['total_runs']}",
+                        "# HELP actionfuse_runs_intercepted_total Workflow runs auto-cancelled by ActionFuse",
+                        "# TYPE actionfuse_runs_intercepted_total counter",
+                        f"actionfuse_runs_intercepted_total {st['intercepted_runs']}",
+                        "# HELP actionfuse_protected_deploys_passed_total Protected production deploys bypassed safely",
+                        "# TYPE actionfuse_protected_deploys_passed_total counter",
+                        f"actionfuse_protected_deploys_passed_total {st['protected_deploys_passed']}",
+                        "",
+                    ]
+                ).encode("utf-8")
+                self._send_bytes(HTTPStatus.OK, prom, "text/plain; version=0.0.4; charset=utf-8")
                 return
 
             if path == "/api/dashboard":
@@ -271,7 +322,10 @@ def make_handler(app: ActionFuseApp):
         def do_POST(self) -> None:
             parsed = urlparse(self.path)
             path = parsed.path
-            raw, data = self._read_body()
+            raw, data, too_large = self._read_body()
+            if too_large:
+                self._send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "Payload exceeds 1MB limit"})
+                return
             if data is None:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON body"})
                 return
@@ -297,6 +351,9 @@ def make_handler(app: ActionFuseApp):
                 sig = self.headers.get("Stripe-Signature", "")
                 status, res = app.billing.handle_webhook(raw, sig)
                 self._send_json(status, res)
+                return
+
+            if not self._require_admin():
                 return
 
             if path == "/api/billing/checkout":
@@ -363,6 +420,22 @@ def make_handler(app: ActionFuseApp):
                 if scenario == "safe_prod_deploy":
                     self._send_json(HTTPStatus.OK, simulate_safe_prod_deploy(app.engine))
                     return
+                if scenario == "full_showcase":
+                    r1 = simulate_ai_agent_pr_loop(app.engine)
+                    r2 = simulate_macos_matrix_spike(app.engine)
+                    r3 = simulate_recursive_pat_storm(app.engine)
+                    r4 = simulate_safe_prod_deploy(app.engine)
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {
+                            "scenario": "full_showcase",
+                            "title": "Full 4-Scenario Surgical Isolation Showcase",
+                            "events_processed": sum(x["events_processed"] for x in (r1, r2, r3, r4)),
+                            "final_decision": "TRIPPED_AND_ISOLATED",
+                            "scenarios": [r1["final_decision"], r2["final_decision"], r3["final_decision"], r4["final_decision"]],
+                        },
+                    )
+                    return
                 if scenario == "reset":
                     app.db.reset_demo_data()
                     self._send_json(HTTPStatus.OK, {"ok": True, "message": "Demo telemetry cleared."})
@@ -413,12 +486,17 @@ def make_handler(app: ActionFuseApp):
             self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Unknown POST route: {path}"})
 
         def do_PUT(self) -> None:
+            if not self._require_admin():
+                return
             parsed = urlparse(self.path)
             m_pol = re.match(r"^/api/policies/(\d+)$", parsed.path)
             if not m_pol:
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Unknown PUT route"})
                 return
-            _, data = self._read_body()
+            _, data, too_large = self._read_body()
+            if too_large:
+                self._send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "Payload exceeds 1MB limit"})
+                return
             if data is None:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON body"})
                 return
@@ -429,6 +507,8 @@ def make_handler(app: ActionFuseApp):
             self._send_json(HTTPStatus.OK, {"policy": updated})
 
         def do_DELETE(self) -> None:
+            if not self._require_admin():
+                return
             parsed = urlparse(self.path)
             m_pol = re.match(r"^/api/policies/(\d+)$", parsed.path)
             if m_pol:

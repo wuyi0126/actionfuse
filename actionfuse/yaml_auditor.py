@@ -1,14 +1,15 @@
 """Pure-Python GitHub Actions YAML static runaway-bill auditor and auto-patcher.
 
-Checks 8 runaway-cost anti-patterns (AF001-AF008), calculates worst-case 24h USD exposure,
-and generates an auto-patched safe workflow YAML with zero external dependencies.
+Checks 9 runaway-cost anti-patterns (AF001-AF009), resolves true matrix OS runner rates,
+calculates worst-case 24h USD exposure, and generates an auto-patched safe YAML + unified diff.
 """
 
+import difflib
 import re
-from dataclasses import asdict, dataclass
-from typing import Any, Dict, List, Optional, Tuple
+from dataclasses import asdict, dataclass, field
+from typing import Any, Dict, List, Optional
 
-from actionfuse.pricing import is_expensive_runner, resolve_runner_rate
+from actionfuse.pricing import is_expensive_runner, max_rate_from_runners, resolve_runner_rate
 
 
 @dataclass
@@ -32,12 +33,16 @@ class JobInfo:
     has_timeout: bool = False
     timeout_minutes: int = 360  # GitHub default is 6 hours!
     matrix_size: int = 1
+    matrix_runners: List[str] = field(default_factory=list)
     has_max_parallel: bool = False
     has_fail_fast_false: bool = False
     has_git_push: bool = False
     has_custom_pat: bool = False
     has_pr_creator: bool = False
     push_line: int = 0
+    uses_ai_agent_action: bool = False
+    ai_agent_action_line: int = 0
+    has_ai_max_turns: bool = False
 
 
 def _strip_comment(line: str) -> str:
@@ -57,12 +62,18 @@ def _indent_of(line: str) -> int:
     return len(line) - len(line.lstrip(" "))
 
 
-def _count_inline_list(val: str) -> int:
+def _parse_inline_list(val: str) -> List[str]:
     m = re.search(r"\[([^\]]+)\]", val)
     if not m:
-        return 1
-    items = [x.strip() for x in m.group(1).split(",") if x.strip()]
-    return max(1, len(items))
+        return []
+    return [x.strip().strip("\"'") for x in m.group(1).split(",") if x.strip()]
+
+
+def _effective_job_rate(job: JobInfo) -> tuple:
+    """Resolve true peak runner rate for a job, including matrix.os values."""
+    if "matrix" in job.runs_on.lower() and job.matrix_runners:
+        return max_rate_from_runners(job.matrix_runners)
+    return resolve_runner_rate(job.runs_on)
 
 
 def _parse_workflow_structure(yaml_text: str) -> Dict[str, Any]:
@@ -81,7 +92,6 @@ def _parse_workflow_structure(yaml_text: str) -> Dict[str, Any]:
     }
 
     section = None  # 'on', 'concurrency', 'jobs'
-    section_indent = 0
     current_job: Optional[JobInfo] = None
     in_matrix = False
     matrix_indent = 0
@@ -108,7 +118,6 @@ def _parse_workflow_structure(yaml_text: str) -> Dict[str, Any]:
             continue
         indent = _indent_of(cleaned)
 
-        # Top-level keys (indent == 0)
         if indent == 0:
             if section == "jobs":
                 finalize_job()
@@ -121,13 +130,11 @@ def _parse_workflow_structure(yaml_text: str) -> Dict[str, Any]:
                 info["has_concurrency"] = True
                 info["concurrency_line"] = idx
                 section = "concurrency"
-                section_indent = 0
                 continue
             m_on = re.match(r"^['\"]?on['\"]?\s*:\s*(.*)$", stripped)
             if m_on:
                 info["on_line"] = idx
                 section = "on"
-                section_indent = 0
                 rest = m_on.group(1).strip()
                 if rest:
                     for trig in re.findall(r"[a-z_]+", rest.lower()):
@@ -136,7 +143,6 @@ def _parse_workflow_structure(yaml_text: str) -> Dict[str, Any]:
             if re.match(r"^jobs\s*:", stripped):
                 info["jobs_line"] = idx
                 section = "jobs"
-                section_indent = 0
                 continue
 
         if section == "concurrency":
@@ -146,10 +152,11 @@ def _parse_workflow_structure(yaml_text: str) -> Dict[str, Any]:
         elif section == "on":
             if "paths-ignore" in stripped or "paths:" in stripped:
                 info["has_paths_ignore"] = True
-            # Direct trigger keys under `on:`
             if indent <= 4:
                 m_trig = re.match(r"^([a-z_]+)\s*:", stripped)
-                if m_trig and m_trig.group(1) not in {"branches", "branches-ignore", "paths", "paths-ignore", "types", "tags", "inputs", "cron"}:
+                if m_trig and m_trig.group(1) not in {
+                    "branches", "branches-ignore", "paths", "paths-ignore", "types", "tags", "inputs", "cron"
+                }:
                     info["triggers"].add(m_trig.group(1))
                 m_list_trig = re.match(r"^-\s*([a-z_]+)$", stripped)
                 if m_list_trig:
@@ -159,28 +166,31 @@ def _parse_workflow_structure(yaml_text: str) -> Dict[str, Any]:
                 info["cron_expressions"].append((idx, m_cron.group(1).strip()))
 
         elif section == "jobs":
-            # Detect new job definition (first indent level under `jobs:`)
             if current_job is None:
-                m_job = re.match(r"^([A-Za-z0-9_-]+)\s*:\s*$", stripped)
+                m_job = re.match(r"^['\"]?([A-Za-z0-9_-]+)['\"]?\s*:\s*$", stripped)
                 if m_job and indent > 0:
                     current_job = JobInfo(name=m_job.group(1), line=idx, indent=indent)
                     continue
             else:
                 if indent == current_job.indent:
-                    m_job = re.match(r"^([A-Za-z0-9_-]+)\s*:\s*$", stripped)
+                    m_job = re.match(r"^['\"]?([A-Za-z0-9_-]+)['\"]?\s*:\s*$", stripped)
                     if m_job:
                         finalize_job()
                         current_job = JobInfo(name=m_job.group(1), line=idx, indent=indent)
                         continue
 
-                # Inside current_job
                 if in_matrix and indent <= matrix_indent:
                     in_matrix = False
                     current_matrix_key = None
 
                 m_runs_on = re.match(r"^runs-on\s*:\s*(.+)$", stripped)
                 if m_runs_on:
-                    current_job.runs_on = m_runs_on.group(1).strip().strip("\"'")
+                    raw_ro = m_runs_on.group(1).strip()
+                    if raw_ro.startswith("["):
+                        items = _parse_inline_list(raw_ro)
+                        current_job.runs_on = ", ".join(items) if items else raw_ro
+                    else:
+                        current_job.runs_on = raw_ro.strip("\"'")
                     current_job.runs_on_line = idx
 
                 m_timeout = re.match(r"^timeout-minutes\s*:\s*(\d+)", stripped)
@@ -205,13 +215,19 @@ def _parse_workflow_structure(yaml_text: str) -> Dict[str, Any]:
                         current_matrix_key = m_mkey.group(1)
                         val = m_mkey.group(2).strip()
                         if val.startswith("["):
-                            matrix_counts[current_matrix_key] = _count_inline_list(val)
+                            items = _parse_inline_list(val)
+                            matrix_counts[current_matrix_key] = max(1, len(items))
+                            if current_matrix_key.lower() in {"os", "runner", "runners"}:
+                                current_job.matrix_runners.extend(items)
                         else:
                             matrix_counts[current_matrix_key] = 0
                     elif stripped.startswith("-") and current_matrix_key:
                         matrix_counts[current_matrix_key] = matrix_counts.get(current_matrix_key, 0) + 1
+                        if current_matrix_key.lower() in {"os", "runner", "runners"}:
+                            item_val = stripped[1:].strip().strip("\"'")
+                            if item_val:
+                                current_job.matrix_runners.append(item_val)
 
-                # Detect recursive push / PAT / PR creation patterns
                 low = stripped.lower()
                 if "git push" in low or "ad-m/github-push-action" in low or "stefanzweifel/git-auto-commit" in low:
                     current_job.has_git_push = True
@@ -219,9 +235,22 @@ def _parse_workflow_structure(yaml_text: str) -> Dict[str, Any]:
                 if "peter-evans/create-pull-request" in low or "gh pr create" in low:
                     current_job.has_pr_creator = True
                     current_job.push_line = current_job.push_line or idx
-                if re.search(r"secrets\.(gh_pat|pat|personal_access_token|github_pat|bot_token|admin_token|deploy_token)", low):
+                if re.search(
+                    r"secrets\.(gh_pat|pat|personal_access_token|github_pat|bot_token|admin_token|deploy_token)",
+                    low,
+                ):
                     current_job.has_custom_pat = True
                     current_job.push_line = current_job.push_line or idx
+
+                # Detect AI coding agent actions (AF009)
+                if re.search(
+                    r"(anthropics/claude-code-action|openai/codex-action|coderabbit|sweep-ai|devin-action|copilot-swe-agent)",
+                    low,
+                ):
+                    current_job.uses_ai_agent_action = True
+                    current_job.ai_agent_action_line = current_job.ai_agent_action_line or idx
+                if re.search(r"(max_turns|max-turns|max_budget_usd|max-budget-usd|budget_limit)", low):
+                    current_job.has_ai_max_turns = True
 
     if section == "jobs":
         finalize_job()
@@ -229,25 +258,23 @@ def _parse_workflow_structure(yaml_text: str) -> Dict[str, Any]:
 
 
 def audit_workflow_yaml(yaml_text: str, filename: str = "workflow.yml") -> Dict[str, Any]:
-    """Run all 8 ActionFuse runaway-cost checks on a GitHub Actions workflow YAML."""
+    """Run all 9 ActionFuse runaway-cost checks (AF001-AF009) on a GitHub Actions workflow YAML."""
     parsed = _parse_workflow_structure(yaml_text)
     jobs: List[JobInfo] = parsed["jobs"]
     triggers = parsed["triggers"]
     findings: List[AuditFinding] = []
 
-    # Calculate baseline worst-case job rates
     total_matrix_jobs = sum(j.matrix_size for j in jobs) or 1
     max_rate = 0.008
     max_runner = "ubuntu-latest"
     for j in jobs:
-        rate, _ = resolve_runner_rate(j.runs_on)
+        rate, tier = _effective_job_rate(j)
         if rate > max_rate:
             max_rate = rate
-            max_runner = j.runs_on
+            max_runner = tier if "matrix" in j.runs_on.lower() else j.runs_on
 
     # AF001: Missing concurrency with cancel-in-progress
     if not parsed["has_concurrency"] or not parsed["has_cancel_in_progress"]:
-        # Assume an AI agent pushes 12 commits/hr for 12 hours without cancelling stale runs (avg 12m each)
         exposure = round(max_rate * 12 * total_matrix_jobs * 12 * 12, 2)
         findings.append(
             AuditFinding(
@@ -265,40 +292,42 @@ def audit_workflow_yaml(yaml_text: str, filename: str = "workflow.yml") -> Dict[
         )
 
     # AF002: Missing timeout-minutes (defaults to 360 min = 6 hours!)
-    jobs_without_timeout = [j for j in jobs if not j.has_timeout]
-    for j in jobs_without_timeout:
-        rate, _ = resolve_runner_rate(j.runs_on)
-        # 4 hung/looping jobs hitting the 360-minute default timeout in 24h
-        exposure = round(rate * 360 * j.matrix_size * 4, 2)
-        findings.append(
-            AuditFinding(
-                code="AF002",
-                severity="CRITICAL" if rate >= 0.032 or j.matrix_size >= 3 else "HIGH",
-                title=f"Job `{j.name}` lacks `timeout-minutes` (defaults to 6 hours)",
-                line=j.line,
-                description=(
-                    f"Job `{j.name}` runs on `{j.runs_on}` (${rate:.3f}/min × {j.matrix_size} matrix jobs) "
-                    f"with GitHub's 360-minute default timeout. A single hung test or agent retry loop burns ${rate * 360 * j.matrix_size:.2f}."
-                ),
-                remediation=f"Set `timeout-minutes: {25 if rate >= 0.08 else 15}` explicitly on job `{j.name}`.",
-                estimated_exposure_usd=exposure,
+    for j in jobs:
+        if not j.has_timeout:
+            rate, tier = _effective_job_rate(j)
+            runner_disp = f"{j.runs_on} (peak: {tier})" if "matrix" in j.runs_on.lower() and j.matrix_runners else j.runs_on
+            exposure = round(rate * 360 * j.matrix_size * 4, 2)
+            findings.append(
+                AuditFinding(
+                    code="AF002",
+                    severity="CRITICAL" if rate >= 0.032 or j.matrix_size >= 3 else "HIGH",
+                    title=f"Job `{j.name}` lacks `timeout-minutes` (defaults to 6 hours)",
+                    line=j.line,
+                    description=(
+                        f"Job `{j.name}` runs on `{runner_disp}` (${rate:.3f}/min × {j.matrix_size} matrix jobs) "
+                        f"with GitHub's 360-minute default timeout. A single hung test or agent retry loop burns ${rate * 360 * j.matrix_size:.2f}."
+                    ),
+                    remediation=f"Set `timeout-minutes: {25 if rate >= 0.08 else 15}` explicitly on job `{j.name}`.",
+                    estimated_exposure_usd=exposure,
+                )
             )
-        )
 
-    # AF003: Expensive runner on broad push/PR trigger
+    # AF003: Expensive runner (including inside matrix.os!) on broad push/PR trigger
     broad_triggers = triggers.intersection({"push", "pull_request", "pull_request_target"})
     for j in jobs:
-        if is_expensive_runner(j.runs_on) and broad_triggers and (not parsed["has_concurrency"] or not parsed["has_paths_ignore"]):
-            rate, _ = resolve_runner_rate(j.runs_on)
+        rate, tier = _effective_job_rate(j)
+        expensive = is_expensive_runner(j.runs_on) or rate >= 0.032
+        if expensive and broad_triggers and (not parsed["has_concurrency"] or not parsed["has_paths_ignore"]):
+            runner_disp = f"{j.runs_on} ({tier})" if "matrix" in j.runs_on.lower() and j.matrix_runners else j.runs_on
             exposure = round(rate * 20 * j.matrix_size * 48, 2)
             findings.append(
                 AuditFinding(
                     code="AF003",
                     severity="CRITICAL",
-                    title=f"Expensive runner `{j.runs_on}` exposed to unfiltered `{', '.join(sorted(broad_triggers))}` trigger",
+                    title=f"Expensive runner `{runner_disp}` exposed to unfiltered `{', '.join(sorted(broad_triggers))}` trigger",
                     line=j.runs_on_line or j.line,
                     description=(
-                        f"`{j.runs_on}` bills at ${rate:.3f}/min ({int(round(rate / 0.008))}x standard Linux). "
+                        f"`{runner_disp}` bills at ${rate:.3f}/min ({int(round(rate / 0.008))}x standard Linux). "
                         "Triggering it on every branch push or AI-generated commit without concurrency or path filters causes rapid bill explosions."
                     ),
                     remediation="Gate expensive macOS/large/GPU runners behind PR labels, `main`-only triggers, or strict `paths-ignore` + ActionFuse hourly burn cap.",
@@ -309,7 +338,7 @@ def audit_workflow_yaml(yaml_text: str, filename: str = "workflow.yml") -> Dict[
     # AF004: Unbounded matrix explosion
     for j in jobs:
         if j.matrix_size >= 4 and (not j.has_max_parallel or j.has_fail_fast_false):
-            rate, _ = resolve_runner_rate(j.runs_on)
+            rate, _ = _effective_job_rate(j)
             exposure = round(rate * 15 * j.matrix_size * 30, 2)
             findings.append(
                 AuditFinding(
@@ -319,7 +348,11 @@ def audit_workflow_yaml(yaml_text: str, filename: str = "workflow.yml") -> Dict[
                     line=j.line,
                     description=(
                         f"Job `{j.name}` fans out to {j.matrix_size} parallel jobs per trigger without `max-parallel` "
-                        + ("and sets `fail-fast: false`, forcing all lanes to keep burning minutes after a failure." if j.has_fail_fast_false else ".")
+                        + (
+                            "and sets `fail-fast: false`, forcing all lanes to keep burning minutes after a failure."
+                            if j.has_fail_fast_false
+                            else "."
+                        )
                     ),
                     remediation="Add `max-parallel: 3` and keep `fail-fast: true` so broken agent commits abort immediately.",
                     estimated_exposure_usd=exposure,
@@ -329,9 +362,8 @@ def audit_workflow_yaml(yaml_text: str, filename: str = "workflow.yml") -> Dict[
     # AF005: Recursive self-triggering push / PAT loop
     for j in jobs:
         if (j.has_git_push or j.has_pr_creator) and triggers.intersection({"push", "pull_request", "workflow_run"}):
-            rate, _ = resolve_runner_rate(j.runs_on)
+            rate, _ = _effective_job_rate(j)
             severity = "CRITICAL" if j.has_custom_pat else "HIGH"
-            # Infinite loop: 120 runs/day * 10 min * matrix
             exposure = round(rate * 10 * j.matrix_size * (240 if j.has_custom_pat else 80), 2)
             pat_note = (
                 "Custom PAT detected (`secrets.*PAT*`): pushes with a PAT bypass GitHub's native recursion block and WILL cause an infinite CI loop!"
@@ -404,7 +436,25 @@ def audit_workflow_yaml(yaml_text: str, filename: str = "workflow.yml") -> Dict[
                 )
             )
 
-    # Compute Risk Score (0-100)
+    # AF009: AI Coding Agent Action without max_turns / budget cap
+    for j in jobs:
+        if j.uses_ai_agent_action and (not j.has_ai_max_turns or not j.has_timeout):
+            exposure = round(180.0 * j.matrix_size, 2)  # Combined LLM API token + runner minute blast radius
+            findings.append(
+                AuditFinding(
+                    code="AF009",
+                    severity="CRITICAL",
+                    title=f"Unbounded AI Agent Action in `{j.name}` (missing `max_turns` / budget cap)",
+                    line=j.ai_agent_action_line or j.line,
+                    description=(
+                        f"Job `{j.name}` invokes an autonomous AI coding agent action (e.g. `claude-code-action` / `codex-action`) "
+                        "without `max_turns` or an explicit budget ceiling — exposing both your LLM API credits and CI runner minutes to infinite loops."
+                    ),
+                    remediation="Configure `max_turns: 10`, strict `timeout-minutes: 15`, and attach ActionFuse `AI_AGENT_RETRY_LOOP` protection.",
+                    estimated_exposure_usd=exposure,
+                )
+            )
+
     weights = {"CRITICAL": 30, "HIGH": 18, "MEDIUM": 8}
     raw_score = sum(weights.get(f.severity, 10) for f in findings)
     risk_score = min(100, raw_score)
@@ -420,6 +470,17 @@ def audit_workflow_yaml(yaml_text: str, filename: str = "workflow.yml") -> Dict[
         grade = "HARDENED"
 
     patched_yaml = generate_patched_yaml(yaml_text, parsed, findings)
+    diff_lines = list(
+        difflib.unified_diff(
+            yaml_text.splitlines(),
+            patched_yaml.splitlines(),
+            fromfile=f"a/{filename}",
+            tofile=f"b/{filename} (ActionFuse Auto-Patched)",
+            lineterm="",
+            n=2,
+        )
+    )
+    diff_text = "\n".join(diff_lines)
 
     return {
         "filename": filename,
@@ -433,6 +494,7 @@ def audit_workflow_yaml(yaml_text: str, filename: str = "workflow.yml") -> Dict[
         "highest_runner_rate_usd_min": max_rate,
         "findings": [asdict(f) for f in findings],
         "patched_yaml": patched_yaml,
+        "diff_text": diff_text,
     }
 
 
@@ -452,7 +514,6 @@ def generate_patched_yaml(
     inserted_concurrency = False
 
     for idx, line in enumerate(lines, start=1):
-        # Insert concurrency block right before `jobs:` if missing
         if needs_concurrency and not inserted_concurrency and idx == parsed.get("jobs_line"):
             out_lines.append("# [ActionFuse Auto-Patch] Prevent AI agent commit pile-ups")
             out_lines.append("concurrency:")
@@ -461,7 +522,6 @@ def generate_patched_yaml(
             out_lines.append("")
             inserted_concurrency = True
 
-        # Upgrade fail-fast: false -> true for unbounded matrices
         if re.match(r"^\s*fail-fast\s*:\s*false\b", line, re.IGNORECASE):
             indent_str = " " * _indent_of(line)
             out_lines.append(f"{indent_str}fail-fast: true  # [ActionFuse Auto-Patch] Stop matrix lanes on first failure")
@@ -469,11 +529,10 @@ def generate_patched_yaml(
 
         out_lines.append(line)
 
-        # Inject timeout-minutes right after job declaration if missing
         if idx in jobs_by_line:
             job = jobs_by_line[idx]
             if not job.has_timeout:
-                rate, _ = resolve_runner_rate(job.runs_on)
+                rate, _ = _effective_job_rate(job)
                 suggested_timeout = 25 if rate >= 0.08 else 15
                 child_indent = " " * (job.indent + 2)
                 out_lines.append(
@@ -483,6 +542,11 @@ def generate_patched_yaml(
                 child_indent = " " * (job.indent + 2)
                 out_lines.append(
                     f"{child_indent}# [ActionFuse Warning] Verify custom PAT push cannot trigger infinite recursion; add [skip ci]"
+                )
+            if job.uses_ai_agent_action and not job.has_ai_max_turns:
+                child_indent = " " * (job.indent + 2)
+                out_lines.append(
+                    f"{child_indent}# [ActionFuse Warning] Set max_turns (e.g. 10) on AI coding agent step to cap LLM + CI loop spend"
                 )
 
     if needs_concurrency and not inserted_concurrency:

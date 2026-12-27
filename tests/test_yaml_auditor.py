@@ -57,6 +57,23 @@ class TestYamlAuditor(unittest.TestCase):
         self.assertEqual(rep["grade"], "HARDENED")
         self.assertEqual(len(rep["findings"]), 0)
 
+    def test_claude_action_detects_af009_and_hidden_matrix_macos_and_diff(self):
+        yml = self._read_example("vulnerable_claude_action.yml")
+        rep = audit_workflow_yaml(yml, "vulnerable_claude_action.yml")
+        codes = {f["code"] for f in rep["findings"]}
+        self.assertIn("AF009", codes)  # unbounded claude-code-action
+        self.assertIn("AF003", codes)  # hidden macos-latest inside matrix.os!
+        self.assertAlmostEqual(rep["highest_runner_rate_usd_min"], 0.08, places=3)
+        self.assertIn("--- a/vulnerable_claude_action.yml", rep["diff_text"])
+        self.assertIn("+  cancel-in-progress: true", rep["diff_text"])
+
+    def test_own_ci_workflow_is_hardened_zero_risk(self):
+        ci_path = os.path.join(os.path.dirname(EXAMPLES_DIR), ".github", "workflows", "ci.yml")
+        with open(ci_path, "r", encoding="utf-8") as fh:
+            rep = audit_workflow_yaml(fh.read(), "ci.yml")
+        self.assertEqual(rep["risk_score"], 0, f"Own CI workflow had findings: {rep['findings']}")
+        self.assertEqual(rep["grade"], "HARDENED")
+
 
 if __name__ == "__main__":
     unittest.main()

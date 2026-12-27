@@ -1,0 +1,20 @@
+name: Claude Code Auto-PR Fixer
+
+on:
+  issue_comment:
+    types: [created]
+  pull_request:
+
+jobs:
+  claude-fix:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        node: [20, 22]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Claude Code Autonomous Fix
+        uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
